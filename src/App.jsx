@@ -24188,7 +24188,7 @@ function EvCard({ev,user,expanded,onToggle,onVote,cl,players,role="user",allEven
             <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10,flexWrap:"wrap"}}>
               <span style={{fontSize:18}}>{p.icon||"📋"}</span>
               <span style={{fontWeight:800,fontSize:15,color:"#0f172a"}}>{p.title||"Auswahl"}</span>
-              <PflichtTag pflicht={p.opt!==true}/>
+              <PflichtTag pflicht={p.opt!==true && !hatAbgesagt(ev,user)}/>
             </div>
             <ExtraListPoll poll={p} user={user} onChange={arr=>onVote(ev.id,"extra:"+p.id,arr)}/>
           </div>
@@ -24199,8 +24199,13 @@ function EvCard({ev,user,expanded,onToggle,onVote,cl,players,role="user",allEven
           <div style={{marginTop:16,paddingTop:14,borderTop:"1px solid #f1f5f9"}}>
             <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10,flexWrap:"wrap"}}>
               <span style={{fontWeight:800,fontSize:14,color:"#0f172a"}}>🚗 {tr("evCarpoolT")}</span>
-              <PflichtTag pflicht={ev.carpoolExtra===true&&ev.carpoolOpt!==true}/>
+              <PflichtTag pflicht={ev.carpoolExtra===true&&ev.carpoolOpt!==true&&!hatAbgesagt(ev,user)}/>
             </div>
+            {hatAbgesagt(ev,user)&&(
+              <div style={{fontSize:11.5,color:"#64748b",lineHeight:1.45,marginBottom:9}}>
+                Du hast abgesagt – hier musst du nichts mehr eintragen. Nur falls du trotzdem jemanden mitnehmen möchtest.
+              </div>
+            )}
             <PollCarpool entries={ev.carpool||{}} onSet={v=>onVote(ev.id,"carpoolmap",v)} onSetFor={(n,v)=>onVote(ev.id,"carpoolfor:"+n,v)} user={user} cl={cl} labels={carpoolLabelsFor(ev,cl)}/>
           </div>
         )}
@@ -24898,19 +24903,26 @@ const mitfahrText = (ev, cl, titel) => {
 };
 const carpoolDazu = ev => !!ev && ev.pt!=="carpool" && (ev.carpoolExtra===true ||
   (ev.carpoolEnabled!==false && ["heimspiel","auswarts","freundschaft","turnier"].includes(ev.type)));
+// Wer abgesagt hat, muss nichts weiter beantworten: Eine Fahrgemeinschaft
+// oder "wer bringt Kuchen mit" ergibt ohne Teilnahme keinen Sinn. Sichtbar
+// bleiben die Fragen trotzdem - wer trotzdem fahren oder etwas beisteuern
+// will, kann das eintragen. Sie sind nur nicht mehr Pflicht, und der Termin
+// gilt mit der Absage als erledigt.
+const hatAbgesagt = (ev, wer) => { const a=antwortVon(ev,wer); return !!a && a.art==="nein"; };
 const umfragenVon = (ev, wer) => {
   const raus=[];
   if(!ev) return raus;
+  const ab = hatAbgesagt(ev, wer);
   if(carpoolDazu(ev)) raus.push({
     key:"carpool", art:"carpool", titel:"Fahrgemeinschaft", icon:"🚗",
-    pflicht: ev.carpoolExtra===true && ev.carpoolOpt!==true,
+    pflicht: !ab && ev.carpoolExtra===true && ev.carpoolOpt!==true,
     beantwortet: !!((ev.carpool||{})[wer]),
   });
   (ev.extraPolls||[]).forEach(pl=>{
     const v=(pl.votes||{})[wer];
     raus.push({ key:"extra:"+pl.id, art:"extra", poll:pl,
       titel: pl.title||"Auswahl", icon: pl.icon||"📋",
-      pflicht: pl.opt!==true,
+      pflicht: !ab && pl.opt!==true,
       beantwortet: Array.isArray(v) && v.length>0 });
   });
   return raus;
