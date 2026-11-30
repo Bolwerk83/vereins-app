@@ -121,3 +121,53 @@ test("Nach dem Uebernehmen des Standes wirkt ein Entfernen weiterhin", async () 
     (zuletztGeschrieben["vereinsapp_v14__club_c1"]?.events?.[0]?.votes) || {});
   assert.deepEqual(geschriebeneVotes, ["A Kind"], "bewusstes Entfernen muss ankommen");
 });
+
+// ---- Der Merge beim Schreiben muss auch beim Absender ankommen -------------
+// Gemeldet: „Heute sind schon wieder ganz viele Anmeldungen rausgeflogen,
+// nachdem ein Termin angelegt wurde." Ursache: Beim Schreiben fuehrt die App
+// ihren Stand mit dem der Cloud zusammen - das Ergebnis ging aber nur in die
+// Cloud, nicht zurueck auf den Bildschirm. Danach war der Vergleichsstand
+// weiter als der eigene Stand, und der NAECHSTE Schreibvorgang entfernte
+// alles, was der Merge gerade erst dazugeholt hatte.
+test("Schreiben liefert den zusammengefuehrten Stand zurueck", async () => {
+  vorbereiten();
+  antwort = { ok:true, status:200 };
+  cloudRows = {
+    "vereinsapp_v14__global": { _v:14, clubs:[{id:"c1",name:"Test"}] },
+    "vereinsapp_v14__club_c1": klubRow(["A Kind","B Kind"]),
+  };
+  // Dieses Geraet kennt nur A und traegt C ein.
+  const lokal = { _v:14, clubs:[{id:"c1",name:"Test"}],
+    events:[{ id:"e1", cid:"c1", tid:"t1", votes:{
+      "A Kind":{val:"yes",ts:"2026-11-30T10:00:00.000Z"},
+      "C Kind":{val:"yes",ts:"2026-11-30T11:00:00.000Z"} } }] };
+  const r = await sb.set(lokal, "c1");
+  assert.equal(r.ok, true);
+  assert.ok(r.merged, "set muss den zusammengefuehrten Stand zurueckgeben");
+  const namen = Object.keys(r.merged.events[0].votes).sort();
+  assert.deepEqual(namen, ["A Kind","B Kind","C Kind"],
+    "der zurueckgegebene Stand enthaelt die fremde Zusage: "+namen.join(", "));
+});
+
+test("Zweiter Schreibvorgang auf dem zurueckgegebenen Stand verliert nichts", async () => {
+  vorbereiten();
+  antwort = { ok:true, status:200 };
+  cloudRows = {
+    "vereinsapp_v14__global": { _v:14, clubs:[{id:"c1",name:"Test"}] },
+    "vereinsapp_v14__club_c1": klubRow(["A Kind","B Kind"]),
+  };
+  const lokal = { _v:14, clubs:[{id:"c1",name:"Test"}],
+    events:[{ id:"e1", cid:"c1", tid:"t1", votes:{ "A Kind":{val:"yes",ts:"2026-11-30T10:00:00.000Z"} } }] };
+  const r1 = await sb.set(lokal, "c1");
+  cloudRows["vereinsapp_v14__club_c1"] = zuletztGeschrieben["vereinsapp_v14__club_c1"];
+  // Jetzt legt der Trainer einen neuen Termin an - auf dem Stand, den die App
+  // nach dem ersten Schreiben anzeigt.
+  const zwei = { ...r1.merged, events:[ ...r1.merged.events,
+    { id:"e2", cid:"c1", tid:"t1", votes:{} } ] };
+  await sb.set(zwei, "c1");
+  const klub = zuletztGeschrieben["vereinsapp_v14__club_c1"];
+  const ev1 = (klub.events||[]).find(e=>e.id==="e1");
+  assert.ok((klub.events||[]).some(e=>e.id==="e2"), "der neue Termin ist da");
+  assert.deepEqual(Object.keys(ev1.votes||{}).sort(), ["A Kind","B Kind"],
+    "die fremde Zusage ueberlebt das Anlegen: "+Object.keys(ev1.votes||{}).join(", "));
+});
