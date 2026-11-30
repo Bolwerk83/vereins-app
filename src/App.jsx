@@ -26361,7 +26361,12 @@ function AppInner({lang,setLang}) {
         cd = cd||dir; if(s.cid==="demo") cd=refreshDemo(cd);
         // Offline gespeicherte Aenderungen ueberleben auch einen App-Neustart:
         // lokalen Stand zeigen, der Sync traegt ihn gleich in die Cloud nach.
-        if (sb.hasPending()) { const loc=localGet(); if (loc) cd=normData(loc); }
+        // ACHTUNG: Dann zeigt die App NICHT den gelesenen Cloud-Stand. Der
+        // Vergleichsstand darf deshalb nicht vorruecken - sonst gilt alles,
+        // was seit dem letzten Besuch dazugekommen ist (fremde Zusagen, ganze
+        // Termine), beim naechsten Schreiben als geloescht.
+        let ausCache=false;
+        if (sb.hasPending()) { const loc=localGet(); if (loc) { cd=normData(loc); ausCache=true; } }
         // Wurde das Kind zwischenzeitlich umbenannt, zieht die Anmeldung mit.
         const s2=sitzungNachUmbenennung(s, cd);
         // Gehoert das Kind inzwischen zu einer anderen Mannschaft, endet die
@@ -26372,7 +26377,8 @@ function AppInner({lang,setLang}) {
           setLinkTeam(weg.tid); setLinkKind(weg.kind); setUmzug(weg);
           setScr("flow"); return;
         }
-        setData(cd); sb.commitRead(); setCid(s.cid); setSess(s2); setScr(s2.role==="user"?"user":"dash"); return;
+        setData(cd); if(!ausCache) sb.commitRead();
+        setCid(s.cid); setSess(s2); setScr(s2.role==="user"?"user":"dash"); return;
       }
       // Direktlink ?club=<slug|id>&team=<id> → Verein laden, dann zur Anmeldung
       const params=new URLSearchParams(window.location.search);
@@ -26407,7 +26413,9 @@ function AppInner({lang,setLang}) {
         // Offene Offline-Aenderungen ZUERST nachtragen - ein Cloud-Read wuerde
         // sie im UI ueberschreiben. sb.set merged 3-wegig gegen den Cloud-Stand.
         if (sb.hasPending() && dataRef.current) {
-          await sb.set(dataRef.current, cidRef.current);
+          const gesendet=dataRef.current;
+          const res=await sb.set(gesendet, cidRef.current);
+          uebernimmErgebnis(gesendet,res);
           return;
         }
         if (sb._lastWrite?.at && Date.now()-sb._lastWrite.at < 6000) return;
@@ -26424,6 +26432,16 @@ function AppInner({lang,setLang}) {
     return()=>clearInterval(syncRef.current);
   },[]);
 
+  // Beim Schreiben fuehrt die App ihren Stand mit dem der Cloud zusammen.
+  // Dieses Ergebnis muss zurueck auf den Bildschirm: Sonst kennt die App
+  // fremde Zusagen nicht, die dabei dazugekommen sind - der Vergleichsstand
+  // schon. Der naechste Schreibvorgang haelt sie dann fuer geloescht und
+  // entfernt sie wirklich. Was der Nutzer in der Zwischenzeit getippt hat,
+  // gewinnt (3-Wege-Merge gegen den gesendeten Stand).
+  const uebernimmErgebnis=useCallback((gesendet,res)=>{
+    if(!res || !res.ok || !res.merged) return;
+    setData(cur => cur===gesendet ? res.merged : merge3Obj(gesendet, res.merged, cur));
+  },[]);
   const save=useCallback(async next=>{
     setData(next);
     setSaveStatus("saving");
@@ -26431,8 +26449,9 @@ function AppInner({lang,setLang}) {
     const res = await sb.set(next, cidRef.current);
     setSaveStatus(!getConfig() ? "local" : (res && res.ok) ? "saved" : "error");
     saveTimer.current=setTimeout(()=>setSaveStatus(null),4000);
+    uebernimmErgebnis(next,res);
     return res;
-  },[]);
+  },[uebernimmErgebnis]);
 
   const login=(role,payload)=>{
     const s={...payload,role,cid}; sess.set(s,true); setSess(s);

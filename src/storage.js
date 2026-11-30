@@ -405,11 +405,24 @@ export const sb = {
         sb._lastWrite = { ok:false, status:r.status, error:(txt||"").slice(0,400), at:Date.now() };
         return sb._lastWrite;
       }
-      localSet(d); // Cache erst nach Cloud-Erfolg
+      // Beim Schreiben wurde der eigene Stand mit dem der Cloud zusammen-
+      // gefuehrt. Dieses Ergebnis muss ZURUECK auf den Bildschirm - sonst
+      // kennt die App fremde Zusagen nicht, die der Merge gerade dazugeholt
+      // hat, waehrend der Vergleichsstand sie bereits enthaelt. Der naechste
+      // Schreibvorgang (z. B. ein neu angelegter Termin) wertet sie dann als
+      // "vom Nutzer entfernt" und loescht sie wieder. Genau so sind nach dem
+      // Anlegen eines Termins reihenweise Anmeldungen verschwunden.
+      let merged = d;
+      try {
+        const gl = rows.find(x=>x.key===sb._glKey)?.value || {};
+        const shardRows = rows.filter(x=>x.key!==sb._glKey).map(x=>x.value);
+        if (shardRows.length || Object.keys(gl).length) merged = normData(mergeData(gl, shardRows));
+      } catch { merged = d; }
+      localSet(merged); // Cache erst nach Cloud-Erfolg - und zwar der echte Stand
       sb.clearPending(); // evtl. offene Offline-Aenderungen sind jetzt in der Cloud
       // Eigener Schreibvorgang: Was geschrieben wurde, zeigt die App auch an.
       rows.forEach(x=>{ sb._snap[x.key]=x.value; delete sb._stage[x.key]; });
-      sb._lastWrite = { ok:true, status:r.status, error:"", at:Date.now() };
+      sb._lastWrite = { ok:true, status:r.status, error:"", at:Date.now(), merged };
       return sb._lastWrite;
     } catch (e) {
       // Netzwerk weg (Sportplatz!): Stand lokal sichern und als "nachzutragen"
